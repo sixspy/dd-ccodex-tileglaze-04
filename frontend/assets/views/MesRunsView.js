@@ -64,6 +64,10 @@ const MesRunsView = {
       };
       return m[s] || s;
     },
+    glazeConsistent() {
+      const d = this.detail;
+      return !!(d && d.run && d.seal && d.seal.glaze_code && d.run.glaze_code === d.seal.glaze_code);
+    },
   },
   template: `
   <section>
@@ -108,6 +112,20 @@ const MesRunsView = {
                   <div class="detail-grid">
                     <div v-for="(v,k) in detail.run" :key="k"><strong>{{ k }}</strong>: {{ v }}</div>
                   </div>
+                  <h3 style="margin-top:1rem">结批封条 · 釉号核对（淋釉批次看釉号有没有跟着变）</h3>
+                  <div class="seal-detail" v-if="detail.seal">
+                    <div>{{ detail.seal.seal_label }}</div>
+                    <div>批次记录釉号 <strong class="glaze-cell">{{ detail.run.glaze_code }}</strong>
+                      ｜封条随车釉号 <strong class="glaze-cell">{{ detail.seal.glaze_code }}</strong>
+                      <span :class="glazeConsistent() ? 'ok' : 'bad'">
+                        {{ glazeConsistent() ? "✔ 一致：釉方格改笔不会带着批次釉号变" : "✘ 不一致：批次釉号被联动篡改" }}
+                      </span>
+                    </div>
+                    <div v-if="detail.seal.status === 'torn'" style="color:var(--fg-dim)">
+                      封条已解批（{{ detail.seal.torn_by }}）；历史批次釉号仍定格为结批随车值。
+                    </div>
+                  </div>
+                  <div class="seal-detail" v-else>该批次窑车暂无结批封条记录。</div>
                   <h3 style="margin-top:1rem">事件</h3>
                   <pre style="font-size:0.8rem;max-height:8rem;overflow:auto">{{ JSON.stringify(detail.events, null, 2) }}</pre>
                   <h3>色差样</h3>

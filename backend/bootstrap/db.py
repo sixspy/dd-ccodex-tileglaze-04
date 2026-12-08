@@ -100,6 +100,27 @@ SCHEMA = [
         payload TEXT,
         promoted INTEGER DEFAULT 0
     )""",
+    """CREATE TABLE IF NOT EXISTS car_seals (
+        id INTEGER PRIMARY KEY,
+        car_no TEXT UNIQUE NOT NULL,
+        seal_no TEXT NOT NULL,
+        run_no TEXT,
+        glaze_code TEXT,
+        sealed_by TEXT,
+        sealed_at TEXT,
+        status TEXT NOT NULL DEFAULT 'sealed',
+        torn_by TEXT,
+        torn_at TEXT,
+        unseal_reason TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS lane_claims (
+        id INTEGER PRIMARY KEY,
+        lock_name TEXT NOT NULL,
+        round TEXT NOT NULL,
+        winner TEXT NOT NULL,
+        claimed_at TEXT NOT NULL,
+        UNIQUE(lock_name, round)
+    )""",
     """CREATE TABLE IF NOT EXISTS stamp_rows (
         id INTEGER PRIMARY KEY,
         run_id INTEGER,
@@ -122,9 +143,12 @@ SCHEMA = [
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    # isolation_level=None：显式事务（BEGIN IMMEDIATE）由各写路径掌控，
+    # 配合 busy_timeout 支撑多请求/多线程对同一釉方点的车道争用。
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=8000")
     return conn
 
 

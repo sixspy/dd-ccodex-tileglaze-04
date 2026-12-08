@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -9,10 +10,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.bootstrap.db import bootstrap, table_counts
+from backend.bootstrap.db import bootstrap, table_counts, connect as db_connect
 from backend.bootstrap import operators
 from backend.mes import (
     glaze_line,
+    glaze_seal,
     kiln_cars,
     kiln_schedule,
     mutex_lane,
@@ -24,6 +26,7 @@ from backend.mes import (
     tile_dispatch,
     formatters,
 )
+from backend.mes.mes_errors import MesRuleError
 from backend.mes.cut_hooks import visc_glaze_stub
 from backend.mes.cut_hooks import delta_sign_stub
 from backend.mes.cut_hooks import gun_center_stub
@@ -55,12 +58,46 @@ def conn() -> sqlite3.Connection:
     global _conn
     if _conn is None:
         _conn = bootstrap()
+        # tileglaze-04：幂等铺陈 K-08 结批封条现场（已存在则不动）
+        glaze_seal.ensure_scenario(_conn)
     return _conn
+
+
+def write_conn() -> sqlite3.Connection:
+    """写路径专用连接：每请求一条，配合 busy_timeout 支撑并发车道争用。"""
+    c = db_connect()
+    c.execute("PRAGMA busy_timeout=8000")
+    return c
 
 
 @app.on_event("startup")
 def _startup() -> None:
     conn()
+
+
+def _user_with_role(
+    authorization: str | None = None,
+    x_token: str | None = None,
+    *,
+    roles: set[str] | None = None,
+) -> dict:
+    user = _user(authorization, x_token)
+    if roles and user.get("role") not in roles:
+        from backend.mes.mes_errors import RecipeAuthzError
+
+        raise RecipeAuthzError(
+            f"席位 {user.get('username')}（{user.get('role')}）无权执行该釉方操作；"
+            "窑操班长不得越权改写正式釉方格"
+        )
+    return user
+
+
+@app.exception_handler(MesRuleError)
+async def _mes_rule(_: Request, exc: MesRuleError):
+    return JSONResponse(
+        {"ok": False, "error": str(exc), "code": exc.__class__.__name__},
+        status_code=exc.status_code,
+    )
 
 
 def _token(authorization: str | None = None, x_token: str | None = None) -> str | None:
@@ -139,7 +176,9 @@ def api_mes_run_detail(
 ):
     _user(authorization, x_token)
     try:
-        return glaze_line.get_run_detail(conn(), run_id)
+        detail = glaze_line.get_run_detail(conn(), run_id)
+        detail["seal"] = glaze_seal.seal_view(conn(), detail["run"]["car_no"])
+        return detail
     except KeyError as e:
         raise HTTPException(404, str(e)) from e
 
@@ -150,7 +189,16 @@ def api_mes_cars(
     x_token: str | None = Header(default=None),
 ):
     _user(authorization, x_token)
-    return {"items": formatters.format_car_list(kiln_cars.list_cars(conn()))}
+    c = conn()
+    items = formatters.format_car_list(kiln_cars.list_cars(c))
+    for item in items:
+        view = glaze_seal.seal_view(c, item["car_no"])
+        item["seal"] = view
+        item["seal_label"] = glaze_seal.seal_label(view)
+        item["recipe_readonly"] = bool(view and view.get("status") == "sealed")
+        item["recipe_editable"] = not item["recipe_readonly"]
+        item["recipe_points"] = recipe_points.list_for_car(c, item["car_no"])
+    return {"items": items}
 
 
 @app.get("/api/mes/reclaim")
@@ -190,7 +238,8 @@ def api_mes_mutex(
     x_token: str | None = Header(default=None),
 ):
     _user(authorization, x_token)
-    return {"items": mutex_lane.recent(conn())}
+    c = conn()
+    return {"items": mutex_lane.recent(c), "claims": mutex_lane.list_claims(c)}
 
 
 @app.get("/api/mes/recipes")
@@ -204,6 +253,178 @@ def api_mes_recipes(
         return recipe_points.describe_points(conn(), car)
     except KeyError as e:
         raise HTTPException(404, str(e)) from e
+
+
+class RecipeEditBody(BaseModel):
+    car_no: str
+    point_id: int | None = None
+    cell: str | None = None  # 车道格标签（通常为当前釉号）；脚本并发时显式传同一格
+    new_glaze_pt: str
+    pencil: str | None = None
+    round_id: str | None = None
+
+
+@app.post("/api/mes/recipes/edit")
+def api_mes_recipe_edit(
+    body: RecipeEditBody,
+    authorization: str | None = Header(default=None),
+    x_token: str | None = Header(default=None),
+):
+    """甲通道（并经互斥车道裁决）：正式釉方点改写。
+
+    席位限 operator（淋釉操作）；lead 窑操班长直接改格 -> 403 越权。
+    已结批 K-08 在事务封条闸处 -> 409，正式点零增零改。
+    同 round_id 同格并发时，败方返回 409 + outcome=loser 且 mutex_marks 留痕。
+    """
+    user = _user_with_role(authorization, x_token, roles={"operator"})
+    new_code = (body.new_glaze_pt or "").strip()
+    if not new_code:
+        raise MesRuleError("新釉号不能为空")
+    if body.point_id is None and not body.cell:
+        raise MesRuleError("必须指定 point_id 或 cell")
+
+    c = write_conn()
+    try:
+        point = recipe_points.resolve_point(
+            c,
+            body.car_no,
+            point_id=body.point_id,
+            point_code=body.cell if body.point_id is None else None,
+        )
+        cell_label = (body.cell or point["glaze_pt"]).strip()
+        lock_name = mutex_lane.point_lock_name(body.car_no, cell_label)
+        round_id = body.round_id or uuid.uuid4().hex
+        contender = (body.pencil or user.get("username") or "operator").strip()
+
+        result = mutex_lane.contend_point_edit(
+            c,
+            lock_name=lock_name,
+            round_id=round_id,
+            contender=contender,
+            apply=lambda tx: recipe_points.apply_point_update(
+                tx, point["id"], new_code, actor=user["username"]
+            ),
+        )
+        if result["outcome"] == "loser":
+            return JSONResponse({"ok": False, **result}, status_code=409)
+        return {"ok": True, "lane": result, "point": result.get("applied")}
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    finally:
+        c.close()
+
+
+class CarSealBody(BaseModel):
+    seal_no: str | None = None
+    run_no: str | None = None
+    glaze_code: str | None = None
+
+
+@app.post("/api/mes/cars/{car_no}/seal")
+def api_mes_car_seal(
+    car_no: str,
+    body: CarSealBody,
+    authorization: str | None = Header(default=None),
+    x_token: str | None = Header(default=None),
+):
+    """结批贴封条（窑车调度动作；operator/lead 可执行）。"""
+    user = _user_with_role(authorization, x_token, roles={"operator", "lead"})
+    c = write_conn()
+    try:
+        view = glaze_seal.seal_car_batch(
+            c,
+            car_no,
+            seal_no=body.seal_no,
+            run_no=body.run_no,
+            glaze_code=body.glaze_code,
+            by=user["username"],
+        )
+        if body.run_no:
+            run = c.execute(
+                "SELECT id FROM glaze_runs WHERE run_no=?", (body.run_no,)
+            ).fetchone()
+            if run is not None:
+                glaze_line.log_event(
+                    c,
+                    run["id"],
+                    "car_seal",
+                    f"窑车{car_no}结批贴封条 {view['seal_no']}，"
+                    f"随车釉号 {view.get('glaze_code') or '—'}",
+                )
+        return {"ok": True, "seal": view}
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    finally:
+        c.close()
+
+
+class RecipeHoldBody(BaseModel):
+    car_no: str
+    point_id: int
+    to_glaze_pt: str
+    reason: str = ""
+
+
+@app.post("/api/mes/recipes/hold")
+def api_mes_recipe_hold(
+    body: RecipeHoldBody,
+    authorization: str | None = Header(default=None),
+    x_token: str | None = Header(default=None),
+):
+    """乙通道入口：结批后的改笔只收进影子扣留匣（operator/lead 可投）。"""
+    user = _user_with_role(authorization, x_token, roles={"operator", "lead"})
+    c = write_conn()
+    try:
+        item = shadow_hold.submit_recipe_hold(
+            c,
+            car_no=body.car_no,
+            point_id=body.point_id,
+            to_glaze_pt=body.to_glaze_pt,
+            reason=body.reason,
+            actor=user["username"],
+            actor_role=user["role"],
+        )
+        return {"ok": True, "item": item}
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise MesRuleError(str(e)) from e
+    finally:
+        c.close()
+
+
+@app.get("/api/mes/recipes/holds")
+def api_mes_recipe_holds(
+    authorization: str | None = Header(default=None),
+    x_token: str | None = Header(default=None),
+):
+    _user(authorization, x_token)
+    return {"items": shadow_hold.list_recipe_holds(conn())}
+
+
+class RecipePromoteBody(BaseModel):
+    reason: str = ""
+
+
+@app.post("/api/mes/recipes/holds/{bin_id}/promote")
+def api_mes_recipe_promote(
+    bin_id: int,
+    body: RecipePromoteBody,
+    authorization: str | None = Header(default=None),
+    x_token: str | None = Header(default=None),
+):
+    """乙通道升正：解批条件成立才原子升正（仅 lead 窑操班长）。"""
+    user = _user_with_role(authorization, x_token, roles={"lead"})
+    c = write_conn()
+    try:
+        result = shadow_hold.promote_recipe_hold(
+            c, bin_id, by=user["username"], reason=body.reason
+        )
+        return {"ok": True, **result}
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    finally:
+        c.close()
 
 
 @app.get("/api/mes/dispatch")

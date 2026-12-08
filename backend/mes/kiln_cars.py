@@ -49,6 +49,33 @@ def pressure_flag(conn: sqlite3.Connection, car_no: str, ok: bool) -> dict[str, 
     conn.commit()
     return get_car(conn, car_no)
 
+
+def update_car_recipe_point(
+    conn: sqlite3.Connection,
+    car_no: str,
+    *,
+    point_id: int | None = None,
+    point_code: str | None = None,
+    new_glaze_pt: str,
+    actor: str | None = None,
+) -> dict[str, Any]:
+    """窑车调度服务的釉方改写入口（tileglaze-04 · 甲写法）。
+
+    结批封条核对与釉方改写在 recipe_points 的同一事务内完成：
+    K-08 已结批时本调用抛 RecipeSealedError，正式釉方点零增零改。
+    （惰性导入：recipe_points → glaze_seal → kiln_cars 存在导入环。）
+    """
+    from backend.mes import recipe_points
+
+    return recipe_points.update_point_value_jia(
+        conn,
+        car_no=car_no,
+        point_id=point_id,
+        point_code=point_code,
+        new_glaze_pt=new_glaze_pt,
+        actor=actor,
+    )
+
 def car_hint_0(ctx: dict[str, object] | None = None) -> dict[str, object]:
     """kiln_cars 领域提示 #0，供 policy/总览引用。"""
     base = ctx or {}

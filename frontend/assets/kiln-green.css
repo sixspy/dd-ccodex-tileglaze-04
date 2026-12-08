@@ -155,3 +155,77 @@ table.mes-data tr.expanded-row td {
   cursor: pointer;
 }
 .err { color: var(--danger); font-size: 0.85rem; margin-top: 0.5rem; }
+
+/* ===== tileglaze-04 · 结批封条 / 釉方只读 / 影子扣留 ===== */
+.role-chip {
+  display: inline-block; margin-left: 0.6rem; padding: 0.1rem 0.55rem;
+  border-radius: 999px; font-size: 0.75rem; vertical-align: middle;
+  border: 1px solid var(--border); color: var(--fg-dim); background: var(--bg-row);
+}
+.role-chip.lead { border-color: var(--warn); color: var(--warn); }
+.role-chip.operator { border-color: var(--accent); color: var(--accent); }
+.role-chip.viewer { border-color: var(--fg-dim); color: var(--fg-dim); }
+
+.policy-note, .readonly-banner, .shadow-note {
+  margin: 0 0 0.85rem; padding: 0.6rem 0.9rem; border-radius: 8px;
+  font-size: 0.85rem; border: 1px solid var(--border); background: var(--bg-panel);
+}
+.policy-note { color: var(--fg-dim); border-left: 3px solid var(--accent-dim); }
+.readonly-banner {
+  color: var(--warn); border-color: var(--warn);
+  background: rgba(232, 197, 71, 0.08); font-weight: 600;
+}
+.shadow-note { color: var(--accent); border-left: 3px solid var(--accent); }
+.msg-ok { color: var(--accent); font-size: 0.85rem; margin-top: 0.5rem; }
+
+.seal-badge {
+  display: inline-block; padding: 0.15rem 0.55rem; border-radius: 999px;
+  font-size: 0.75rem; border: 1px solid var(--border); white-space: nowrap;
+}
+.seal-badge.sealed { color: var(--warn); border-color: var(--warn); background: rgba(232,197,71,0.10); }
+.seal-badge.torn { color: var(--accent); border-color: var(--accent); background: rgba(62,207,106,0.10); }
+.seal-badge.none { color: var(--fg-dim); }
+
+.glaze-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+.glaze-cell.locked { color: var(--warn); }
+.lock-tag { font-size: 0.72rem; color: var(--warn); margin-left: 0.3rem; }
+
+.seal-detail {
+  margin: 0.6rem 0; padding: 0.7rem 0.9rem; border-radius: 6px;
+  background: var(--bg-deep); border: 1px dashed var(--border);
+  font-size: 0.85rem; line-height: 1.7;
+}
+.seal-detail .ok { color: var(--accent); font-weight: 600; }
+.seal-detail .bad { color: var(--danger); font-weight: 600; }
+
+.hold-form {
+  display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-end;
+  margin: 0.7rem 0; padding: 0.7rem 0.9rem; border-radius: 8px;
+  background: var(--bg-row); border: 1px solid var(--border);
+}
+.hold-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.78rem; color: var(--fg-dim); }
+.hold-form input, .hold-form select {
+  padding: 0.35rem 0.5rem; border-radius: 4px; border: 1px solid var(--border);
+  background: var(--bg-deep); color: var(--fg); min-width: 10rem;
+}
+.hold-form button, .mini-btn {
+  padding: 0.4rem 0.9rem; border-radius: 6px; border: none; cursor: pointer;
+  background: var(--accent); color: #0a1a10; font-weight: 600; font-size: 0.85rem;
+}
+.mini-btn.warn-btn { background: var(--warn); color: #1a1405; }
+.mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.holds-panel { margin-top: 1rem; }
+.holds-panel h3 { margin: 0 0 0.6rem; font-size: 1rem; color: var(--accent); }
+.promote-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.4rem; }
+.promote-row input {
+  padding: 0.35rem 0.5rem; border-radius: 4px; border: 1px solid var(--border);
+  background: var(--bg-deep); color: var(--fg); min-width: 16rem; font-size: 0.82rem;
+}
+.seat-quick { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0 0.2rem; }
+.seat-quick button {
+  flex: 1 1 auto; width: auto; padding: 0.4rem 0.5rem; font-size: 0.78rem;
+  background: var(--bg-row); color: var(--fg); border: 1px solid var(--border);
+  border-radius: 6px; cursor: pointer; font-weight: 400;
+}
+.seat-quick button:hover { border-color: var(--accent); color: var(--accent); }
